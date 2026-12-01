@@ -300,6 +300,17 @@ form{display:flex;flex-direction:column;gap:14px}
 .pbot .acts{display:flex;gap:6px}
 .next{background:var(--accent);border:1px solid var(--accent);color:var(--accent-ink);border-radius:8px;padding:7px 12px;font-weight:700;font-size:.85rem}
 .pempty{padding:30px 16px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--line);border-radius:10px}
+.geral{border:2px solid var(--fg);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.ghead{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-end}
+.ghead>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ghead small{font-size:.75rem;color:var(--muted)}
+.gbig{font-family:var(--mono);font-size:2rem;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.15}
+.gbig.neg{color:var(--bad)}
+.gproj{text-align:right;align-items:flex-end}
+.gmid{font-family:var(--mono);font-size:1.15rem;font-variant-numeric:tabular-nums}
+.gcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.mtitle{margin:4px 0 0;font-size:.75rem;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+@media (max-width:640px){.gcards{grid-template-columns:repeat(2,minmax(0,1fr))}.gproj{text-align:left;align-items:flex-start}.gbig{font-size:1.6rem}}
 </style>
 
 </head>
@@ -727,13 +738,52 @@ function finItems(key){
   const by=(a,b)=>(a.dt||"").localeCompare(b.dt||"");
   return{rec:rec.sort(by),pag:pag.sort(by),aReceber:aReceber.sort(by)};
 }
+function movesAll(){
+  const mv=[];let aReceber=0;
+  state.pedidos.filter(p=>!isCancel(p)).forEach(p=>{
+    if(p.tipo==="venda"){if(selosOf(p).includes("Pago"))mv.push({dt:p.pagoEm||p.data,v:total(p)});else aReceber+=total(p)}
+    else if(p.tipo==="compra")mv.push({dt:p.data,v:-total(p)});
+    else if(p.tipo==="lanc")mv.push({dt:p.data,v:(p.natureza==="entrada"?1:-1)*(+p.valor||0)});
+  });
+  return{mv:mv.filter(x=>x.dt),aReceber};
+}
+const hojeISO=()=>{const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+function abertura(){
+  const g=state.cfg["saldo-geral"];
+  if(g&&typeof g.abertura==="number")return{v:g.abertura,src:"manual"};
+  const{mv}=movesAll();const first=mv.map(x=>x.dt.slice(0,7)).sort()[0];
+  const ks=Object.keys(state.cfg).filter(k=>/^saldo-\d{4}-\d{2}$/.test(k)&&typeof state.cfg[k].inicial==="number").map(k=>k.slice(6)).sort();
+  const k=ks.find(k=>!first||k<=first);
+  if(k)return{v:state.cfg["saldo-"+k].inicial,src:k};
+  return{v:0,src:"zero"};
+}
 function saldoInicial(y,m){
   const c=state.cfg["saldo-"+monthKey(y,m)];
   if(c&&typeof c.inicial==="number")return{v:c.inicial,auto:false};
   const py=m===0?y-1:y,pm=m===0?11:m-1;
   const pc=state.cfg["saldo-"+monthKey(py,pm)];
   if(pc&&typeof pc.banco==="number")return{v:pc.banco,auto:true};
-  return{v:null,auto:false};
+  const ini=monthKey(y,m)+"-01";const{mv}=movesAll();
+  return{v:Math.round((abertura().v+mv.filter(x=>x.dt<ini).reduce((s,x)=>s+x.v,0))*100)/100,auto:"calc"};
+}
+function geralHTML(){
+  const{mv,aReceber}=movesAll();const hj=hojeISO();
+  const ab=abertura();const ate=mv.filter(x=>x.dt<=hj);
+  const ent=ate.filter(x=>x.v>0).reduce((s,x)=>s+x.v,0),sai=-ate.filter(x=>x.v<0).reduce((s,x)=>s+x.v,0);
+  const saldo=ab.v+ent-sai;const fut=mv.filter(x=>x.dt>hj);
+  const srcTxt=ab.src==="manual"?"antes do 1º lançamento":ab.src==="zero"?"digite o saldo que havia no banco antes de começar a usar o sistema":`saldo inicial de ${MESES[+ab.src.slice(5)-1].toLowerCase()}/${ab.src.slice(0,4)}`;
+  return`<div class="geral">
+    <div class="ghead"><div><span class="lab">Saldo geral da empresa</span><span class="gbig ${saldo<0?"neg":""}">${brl(saldo)}</span><small>todos os meses, até hoje (${fmtDate(hj)})</small></div>
+      <div class="gproj"><span class="lab">Com o que falta receber</span><span class="gmid">${brl(saldo+aReceber)}</span><small>${brl(aReceber)} em vendas com pagto pendente</small></div></div>
+    <div class="gcards">
+      <div class="rc"><label class="lab" for="g-ab">Saldo de abertura</label><input id="g-ab" inputmode="decimal" placeholder="0,00" value="${numBR(ab.v)}" ${state.canWrite?"":"disabled"}><small>${srcTxt}</small></div>
+      <div class="rc"><span class="lab">+ Total recebido</span><span class="v">${brl(ent)}</span><small>desde o início</small></div>
+      <div class="rc"><span class="lab">− Total pago</span><span class="v">${brl(sai)}</span><small>desde o início</small></div>
+      <div class="rc"><span class="lab">A receber</span><span class="v">${brl(aReceber)}</span><small>vendas não pagas</small></div>
+    </div>
+    ${fut.length?`<p class="finhint">${fut.length} lançamento${fut.length===1?"":"s"} com data futura não entra${fut.length===1?"":"m"} no saldo de hoje.</p>`:""}
+  </div>
+  <h3 class="mtitle">Conferência de ${MESES[state.mes.fin].toLowerCase()} de ${state.ano.fin}</h3>`;
 }
 const numBR=v=>v==null||v===""?"":(+v).toFixed(2).replace(".",",");
 const parseBR=s=>{s=String(s).trim().replace(/[R$\s]/g,"");if(!s)return null;if(s.includes(","))s=s.replace(/\./g,"").replace(",",".");const n=parseFloat(s);return isFinite(n)?n:null};
@@ -752,9 +802,9 @@ function renderFin(){
   const row=i=>`<div class="frow"><button class="chk" type="button" data-id="${esc(i.p.id)}" aria-pressed="${!!i.p.conferido}" aria-label="Conferido no extrato" ${state.canWrite?"":"disabled"}>✓</button><span class="d">${fmtDate(i.dt).slice(0,5)}</span><button class="t" type="button" data-open="${esc(i.p.id)}">${esc(i.desc)}${i.av?'<span class="tag-av">avulso</span>':""}${i.sub?`<span class="sub">${esc(i.sub)}</span>`:""}</button><span class="val">${brl(i.valor)}</span></div>`;
   const col=(cls,title,items,total,extra="")=>`<div class="col ${cls}"><h3><span>${title}</span><b>${brl(total)}</b></h3>${items.length?items.map(row).join(""):`<p class="fempty">Nada lançado neste mês.</p>`}${extra}<div class="colfoot">Conferido no extrato: ${conf(items).length} de ${items.length} · ${brl(sum(conf(items)))}</div></div>`;
   const aRec=aReceber.length?`<div class="sub-h">A receber (não entra no saldo) · ${brl(sum(aReceber))}</div>`+aReceber.map(i=>`<div class="frow pend"><span class="d">${fmtDate(i.dt).slice(0,5)}</span><button class="t" type="button" data-open="${esc(i.p.id)}">${esc(i.desc)}${i.sub?`<span class="sub">${esc(i.sub)}</span>`:""}</button><span class="val">${brl(i.valor)}</span></div>`).join(""):"";
-  $("fin").innerHTML=`
+  $("fin").innerHTML=geralHTML()+`
     <div class="recon">
-      <div class="rc"><label class="lab" for="s-ini">Saldo inicial</label><input id="s-ini" inputmode="decimal" placeholder="0,00" value="${numBR(ini.v)}" ${state.canWrite?"":"disabled"}><small>${ini.auto?"extrato do mês anterior":"no 1º dia do mês"}</small></div>
+      <div class="rc"><label class="lab" for="s-ini">Saldo inicial</label><input id="s-ini" inputmode="decimal" placeholder="0,00" value="${numBR(ini.v)}" ${state.canWrite?"":"disabled"}><small>${ini.auto==="calc"?"calculado pelo sistema":ini.auto?"extrato do mês anterior":"no 1º dia do mês"}</small></div>
       <div class="rc"><span class="lab">+ Recebido</span><span class="v">${brl(R)}</span><small>${rec.length} lançamento${rec.length===1?"":"s"}</small></div>
       <div class="rc"><span class="lab">− Pago</span><span class="v">${brl(P)}</span><small>${pag.length} lançamento${pag.length===1?"":"s"}</small></div>
       <div class="rc calc"><span class="lab">= Saldo calculado</span><span class="v">${brl(calc)}</span><small>pelo sistema</small></div>
@@ -772,6 +822,7 @@ function renderFin(){
     if(field==="banco"&&cur.inicial===undefined&&ini.v!==null)cur.inicial=ini.v;
     await store.setCfg(id,cur);renderFin();
   };
+  if(state.canWrite&&$("g-ab"))$("g-ab").onchange=async e=>{const v=parseBR(e.target.value);const cur={...(state.cfg["saldo-geral"]||{})};if(v===null)delete cur.abertura;else cur.abertura=v;await store.setCfg("saldo-geral",cur);renderFin()};
   if(state.canWrite){
     $("s-ini").onchange=e=>saveSaldo("inicial",e.target.value);
     $("s-banco").onchange=e=>saveSaldo("banco",e.target.value);
