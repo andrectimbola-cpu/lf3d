@@ -311,6 +311,21 @@ form{display:flex;flex-direction:column;gap:14px}
 .gcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .mtitle{margin:4px 0 0;font-size:.75rem;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
 @media (max-width:640px){.gcards{grid-template-columns:repeat(2,minmax(0,1fr))}.gproj{text-align:left;align-items:flex-start}.gbig{font-size:1.6rem}}
+.vsearch{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:10px;background:var(--sunken)}
+.qbox{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.qbox:focus-within{border-color:var(--fg)}
+.qbox svg{width:18px;height:18px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;flex:none}
+.qbox input{border:0;background:transparent;padding:10px 0;flex:1;min-width:0;outline:none}
+.qbox input::-webkit-search-cancel-button{display:none}
+.qbox button{border:0;background:var(--sunken);border-radius:6px;width:26px;height:26px;flex:none}
+.vfil{display:flex;gap:6px;flex-wrap:wrap}
+.vfil button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:6px 12px;font-weight:600;font-size:.8rem;color:var(--muted)}
+.vfil button b{font-family:var(--mono);font-weight:500;margin-left:5px}
+.vfil button[aria-pressed="true"]{background:var(--fg);color:#fff;border-color:var(--fg)}
+.vsum{margin:0;font-size:.85rem;color:var(--muted)}
+.vsum b{color:var(--fg)} .vsum .owe{color:var(--bad);font-weight:600}
+.hidnote{padding:10px 16px;font-size:.8rem;color:var(--muted);text-align:center;border-bottom:1px solid var(--line)}
+.hidnote button{border:0;background:none;color:var(--accent-text);font-weight:600;text-decoration:underline;padding:0}
 </style>
 
 </head>
@@ -355,6 +370,11 @@ form{display:flex;flex-direction:column;gap:14px}
       <button class="btn primary" id="newBtn" type="button">+ Adicionar compra</button>
     </div>
     <div class="cats" id="cats" hidden></div>
+    <div class="vsearch" id="vsearch" hidden>
+      <div class="qbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="q" type="search" placeholder="Buscar cliente ou pedido…" autocomplete="off" aria-label="Buscar cliente ou pedido"><button type="button" id="qx" aria-label="Limpar busca" hidden>×</button></div>
+      <div class="vfil" id="vfil" role="group" aria-label="Filtrar vendas"></div>
+      <p class="vsum" id="vsum"></p>
+    </div>
     <ul class="list" id="list"></ul>
     <div class="fin" id="fin" hidden></div>
   </section>
@@ -451,7 +471,24 @@ function render(){
   $("monthVal").textContent=MESES[state.mes[t]];
   $("yearVal").textContent=state.ano[t];
   const key=`${state.ano[t]}-${String(state.mes[t]+1).padStart(2,"0")}`;
-  const rows=state.pedidos.filter(p=>p.tipo===t&&(p.data||"").startsWith(key)).sort((a,b)=>(b.data||"").localeCompare(a.data||""));
+  let rows,cross=false,escondidos=0;
+  $("vsearch").hidden=t!=="venda";
+  if(t==="venda"){
+    const q=normTxt(state.q),vf=state.vf;
+    cross=!!q||["devendo","produzir","pronto"].includes(vf);
+    let base=state.pedidos.filter(p=>p.tipo==="venda"&&(cross||(p.data||"").startsWith(key)));
+    if(q)base=base.filter(p=>normTxt(`${p.parte||""} ${p.nome||""} ${p.contato||""}`).includes(q));
+    rows=base.filter(VFILTROS[vf]?.[1]||(()=>true)).sort((a,b)=>(b.data||"").localeCompare(a.data||""));
+    if(vf==="aberto")escondidos=base.filter(concluido).length;
+    const cnt=k=>base.filter(VFILTROS[k][1]).length;
+    $("vfil").innerHTML=Object.entries(VFILTROS).map(([k,[l]])=>`<button type="button" data-vf="${k}" aria-pressed="${vf===k}">${l}${q||cross||k==="aberto"||k==="concl"||k==="todos"?`<b>${cnt(k)}</b>`:""}</button>`).join("");
+    const vivos=rows.filter(p=>!isCancel(p));
+    const dev=vivos.filter(p=>!selosOf(p).includes("Pago")),fp=vivos.filter(p=>["A produzir","Em produção"].includes(stageOf(p)));
+    const nomes=[...new Set(rows.map(p=>normTxt(p.parte||"")))];
+    const quem=q&&rows.length&&nomes.length===1?`<b>${esc(rows[0].parte||"")}</b> · `:"";
+    $("vsum").innerHTML=state.loaded&&rows.length?`${quem}${cross?"todos os meses":`${MESES[state.mes[t]].toLowerCase()}/${state.ano[t]}`} · <span class="${dev.length?"owe":""}">devendo ${brl(dev.reduce((s,p)=>s+total(p),0))}${dev.length?` (${dev.length})`:""}</span> · falta produzir ${fp.length}`:"";
+    $("qx").hidden=!state.q;
+  }else rows=state.pedidos.filter(p=>p.tipo===t&&(p.data||"").startsWith(key)).sort((a,b)=>(b.data||"").localeCompare(a.data||""));
   const valid=rows.filter(p=>!isCancel(p));
   $("newBtn").textContent=t==="compra"?"+ Adicionar compra":"+ Adicionar venda";
   if(t==="compra"&&valid.length){
@@ -462,12 +499,16 @@ function render(){
   $("totals").innerHTML=`<span>${rows.length} pedido${rows.length===1?"":"s"}</span><span>Total <b>${brl(valid.reduce((s,p)=>s+total(p),0))}</b></span>`;
   const list=$("list");
   if(!state.loaded){list.innerHTML=`<li class="empty">Carregando pedidos…</li>`;return}
+  if(!rows.length&&t==="venda"&&(cross||state.vf!=="aberto"||escondidos)){
+    list.innerHTML=`<li class="empty"><strong>Nenhuma venda encontrada</strong>${state.q?`Nada para “${esc(state.q)}” neste filtro.`:cross?"Nenhum pedido nessa situação, em nenhum mês.":escondidos?`Todas as vendas deste mês estão pagas e entregues.`:"Nenhuma venda nesse filtro neste mês."}${escondidos?`<br><button class="btn" type="button" data-vf="concl">Ver ${escondidos} concluída${escondidos===1?"":"s"}</button>`:""}</li>`;
+    return;
+  }
   if(!rows.length){
     list.innerHTML=`<li class="empty"><strong>Nenhum${t==="compra"?"a compra":"a venda"} em ${MESES[state.mes[t]].toLowerCase()} de ${state.ano[t]}</strong>Escolha outro mês acima ou registre agora.${state.canWrite?`<br><button class="btn primary" type="button" onclick="showForm(null)">${t==="compra"?"+ Adicionar compra":"+ Adicionar venda"}</button>`:""}</li>`;
     return;
   }
   list.innerHTML=rows.map(p=>`<li class="row">
-      <span class="date">${fmtDate(p.data).slice(0,5)}</span>
+      <span class="date">${cross?fmtDate(p.data).slice(0,6)+fmtDate(p.data).slice(8):fmtDate(p.data).slice(0,5)}</span>
       ${p.tipo==="venda"?`<span class="who"><button class="name" type="button" data-id="${esc(p.id)}">${esc(p.nome)}${p.parte?` <span class="cli">· ${esc(p.parte)}</span>`:""}</button>
         <span class="selos">${selChips(p)}${p.exemplo?'<span class="chip tag-ex">exemplo</span>':""}</span></span>
       <span class="right"><span class="amt">${brl(total(p))}</span></span>`:`<span class="who"><button class="name" type="button" data-id="${esc(p.id)}">${esc(p.nome)}</button>
@@ -475,7 +516,7 @@ function render(){
       <span class="right"><span class="amt">${brl(total(p))}</span>
         <span style="display:flex;gap:4px">${p.exemplo?'<span class="chip tag-ex">exemplo</span>':""}<span class="chip ${stClass(p.status)}">${esc(p.status||"Pendente")}</span></span></span>`}
       ${state.canWrite?`<span class="ract"><button type="button" class="ibtn" data-edit="${esc(p.id)}" title="Editar" aria-label="Editar ${esc(p.nome)}"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg><span>Editar</span></button><button type="button" class="ibtn del" data-del="${esc(p.id)}" title="Excluir" aria-label="Excluir ${esc(p.nome)}"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg><span>Excluir</span></button></span>`:""}
-    </li>`).join("")+(state.canWrite?`<li class="addrow"><button type="button" onclick="showForm(null)">${t==="compra"?"+ Adicionar outra compra":"+ Adicionar outra venda"}</button></li>`:"");
+    </li>`).join("")+(escondidos?`<li class="hidnote">${escondidos} venda${escondidos===1?"":"s"} paga${escondidos===1?"":"s"} e entregue${escondidos===1?"":"s"} fora da lista · <button type="button" data-vf="concl">ver concluídas</button></li>`:"")+(state.canWrite?`<li class="addrow"><button type="button" onclick="showForm(null)">${t==="compra"?"+ Adicionar outra compra":"+ Adicionar outra venda"}</button></li>`:"");
 }
 
 /* ---------- pickers ---------- */
@@ -637,6 +678,25 @@ function showForm(p,pre,addItem){
   };
 }
 $("newBtn").onclick=()=>state.tipo==="fin"?showLanc(null):showForm(null);
+
+/* ---------- busca e filtros de vendas ---------- */
+const normTxt=t=>String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
+const concluido=p=>!isCancel(p)&&selosOf(p).includes("Pago")&&stageOf(p)==="Entregue";
+const VFILTROS={
+  aberto:["Em aberto",p=>!isCancel(p)&&!concluido(p)],
+  devendo:["Devendo",p=>!isCancel(p)&&!selosOf(p).includes("Pago")],
+  produzir:["Falta produzir",p=>!isCancel(p)&&["A produzir","Em produção"].includes(stageOf(p))],
+  pronto:["Pronto p/ entrega",p=>!isCancel(p)&&stageOf(p)==="Pronto"],
+  concl:["Concluídas",concluido],
+  todos:["Todas",()=>true]
+};
+state.q="";try{state.vf=localStorage.getItem("lf3d-vf")||"aberto"}catch(e){state.vf="aberto"}
+if(!VFILTROS[state.vf])state.vf="aberto";
+const setVf=k=>{state.vf=k;try{localStorage.setItem("lf3d-vf",k)}catch(e){}render()};
+$("q").addEventListener("input",e=>{state.q=e.target.value;render()});
+$("qx").onclick=()=>{state.q="";$("q").value="";render();$("q").focus()};
+$("vfil").onclick=e=>{const b=e.target.closest("[data-vf]");if(b)setVf(b.dataset.vf)};
+$("list").addEventListener("click",e=>{const b=e.target.closest("[data-vf]");if(b)setVf(b.dataset.vf)});
 
 /* ---------- produção ---------- */
 const PFILTROS=[["A produzir","A produzir"],["Em produção","Em produção"],["Pronto","Pronto p/ entrega"],["Entregue","Entregues"],["abertos","Todos em aberto"]];
